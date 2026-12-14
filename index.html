@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="NetCrimp: simulasi 3D dan visual novel untuk belajar pengkabelan UTP straight-through dan crossover."
+    />
+    <meta name="theme-color" content="#3c2a1e" />
+    <title>NetCrimp: Lab Teknisi Jaringan 3D</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23141810'/%3E%3Crect x='10' y='14' width='7' height='36' fill='%23f2a93b'/%3E%3Crect x='20' y='14' width='7' height='36' fill='%234fd1b0'/%3E%3Crect x='30' y='14' width='7' height='36' fill='%23e8e3d7'/%3E%3Crect x='40' y='14' width='7' height='36' fill='%23f2a93b'/%3E%3Crect x='50' y='14' width='4' height='36' fill='%235c6650'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <canvas id="scene-canvas" aria-label="Ruang bengkel jaringan 3D NetCrimp"></canvas>
+
+      <section id="boot-screen" class="boot-screen" aria-live="polite">
+        <div class="boot-mark" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <p class="boot-title">NetCrimp</p>
+        <p id="boot-message" class="boot-message">Menyiapkan bengkel 3D...</p>
+      </section>
+
+      <section id="webgl-error" class="webgl-error hidden" role="alert">
+        <div class="panel">
+          <h2>WebGL tidak tersedia</h2>
+          <p id="webgl-error-text">
+            Perangkat ini belum bisa menjalankan simulasi 3D. Coba browser terbaru dengan akselerasi
+            perangkat keras aktif, lalu muat ulang halaman.
+          </p>
+          <button id="btn-reload" class="btn btn-primary" type="button">Muat ulang</button>
+        </div>
+      </section>
+
+      <section id="title-screen" class="title-screen hidden" aria-labelledby="game-title">
+        <div class="title-panel">
+          <p class="kicker">Informatika / Jaringan Komputer</p>
+          <div class="title-lockup">
+            <div class="wire-mark" aria-hidden="true">
+              <span class="w1"></span><span class="w2"></span><span class="w3"></span><span class="w4"></span>
+              <span class="w5"></span><span class="w6"></span><span class="w7"></span><span class="w8"></span>
+            </div>
+            <div>
+              <h1 id="game-title">NetCrimp</h1>
+              <p class="title-sub">Lab Teknisi Jaringan</p>
+            </div>
+          </div>
+          <p class="title-desc">
+            Duduk di meja bengkel, dengarkan masalah klien, lalu rakit sendiri kabel UTP yang tepat.
+            Semuanya dalam satu ruang 3D.
+          </p>
+          <div class="title-actions">
+            <button id="btn-start" class="btn btn-primary" type="button">Mulai Magang</button>
+            <button id="btn-chapters" class="btn" type="button">Pilih Chapter</button>
+            <button id="btn-audio-title" class="btn btn-icon" type="button" aria-pressed="false">
+              <span class="btn-label">Audio: Nyala</span>
+            </button>
+          </div>
+          <p id="title-progress" class="title-progress"></p>
+        </div>
+        <div class="title-footnote">
+          <p><strong>Kontrol:</strong> klik atau sentuh kabel untuk menukar pin. Panel daftar menyediakan kontrol keyboard.</p>
+          <p>Ruang bengkel memiliki kamera sinematik. Selamat datang di shift pertama.</p>
+        </div>
+      </section>
+
+      <header id="game-header" class="game-header hidden">
+        <div class="chapter-info">
+          <p id="chapter-kicker" class="chapter-kicker">Prolog</p>
+          <h2 id="chapter-title" class="chapter-title">Hari Pertama Magang</h2>
+        </div>
+        <nav class="hud-actions" aria-label="Menu permainan">
+          <button id="btn-memo" class="btn btn-small" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v3H7zM5 6h2v15h10V6h2v17H5zM9 11h6M9 15h6M9 19h4" /></svg>
+            <span>Catatan Klien</span>
+          </button>
+          <button id="btn-guide" class="btn btn-small" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7a3 3 0 0 1 3 3v11a4 4 0 0 0-4-3H4zM20 5h-4a3 3 0 0 0-3 3v11a4 4 0 0 1 4-3h3z" /></svg>
+            <span>Buku Saku</span>
+          </button>
+          <button id="btn-hint" class="btn btn-small hidden" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.7 1 1.5 1 2.5h6c0-1 .2-1.8 1-2.5A6 6 0 0 0 12 3z" /></svg>
+            <span>Hint</span>
+          </button>
+          <button id="btn-reset-camera" class="btn btn-small" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 7M4 4v6h6" /></svg>
+            <span>Reset Kamera</span>
+          </button>
+          <button id="btn-audio" class="btn btn-small btn-icon" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /></svg>
+            <span class="btn-label">Audio: Nyala</span>
+          </button>
+        </nav>
+      </header>
+
+      <div id="step-rail" class="step-rail hidden" aria-label="Tahap perakitan kabel">
+        <ol>
+          <li data-step="type"><span>1</span>Tipe Kabel</li>
+          <li data-step="strip"><span>2</span>Kupas</li>
+          <li data-step="sortA"><span>3</span>Ujung A</li>
+          <li data-step="sortB"><span>4</span>Ujung B</li>
+          <li data-step="test"><span>5</span>Uji Tester</li>
+        </ol>
+      </div>
+
+      <section id="dialog-box" class="dialog-box hidden" aria-live="polite">
+        <div class="dialog-head">
+          <span id="dialog-speaker-name" class="dialog-speaker">Bang Raka</span>
+          <span id="dialog-speaker-role" class="dialog-role">Senior Teknisi</span>
+        </div>
+        <p id="dialog-text" class="dialog-text"></p>
+        <div class="dialog-actions">
+          <button id="btn-dialog-skip" class="btn btn-ghost btn-small" type="button">Lewati dialog</button>
+          <button id="btn-dialog-next" class="btn btn-primary" type="button">Lanjut</button>
+        </div>
+      </section>
+
+      <section id="workbench-layer" class="workbench-layer hidden" aria-label="Kontrol meja kerja">
+        <div id="status-line" class="status-line" aria-live="polite"></div>
+
+        <div id="choice-tray" class="choice-tray hidden">
+          <div class="tray-heading">
+            <p class="kicker">Langkah pertama</p>
+            <h3 id="choice-title">Pilih tipe kabel untuk kasus ini</h3>
+          </div>
+          <div class="choice-grid">
+            <article class="choice-card">
+              <div class="choice-diagram straight-diagram" aria-hidden="true">
+                <span class="diagram-end">A</span>
+                <span class="diagram-line"></span>
+                <span class="diagram-end">B</span>
+              </div>
+              <h4>Straight-Through</h4>
+              <p>Ujung A dan ujung B memakai standar yang sama. Dipakai untuk dua perangkat berbeda jenis.</p>
+              <button class="btn btn-primary" type="button" data-cable-type="straight">Pilih Straight</button>
+            </article>
+            <article class="choice-card">
+              <div class="choice-diagram cross-diagram" aria-hidden="true">
+                <span class="diagram-end">A</span>
+                <span class="diagram-line"></span>
+                <span class="diagram-end">B</span>
+              </div>
+              <h4>Crossover</h4>
+              <p>Ujung A dan ujung B memakai standar berbeda. Dipakai untuk dua perangkat sejenis.</p>
+              <button class="btn" type="button" data-cable-type="crossover">Pilih Crossover</button>
+            </article>
+          </div>
+        </div>
+
+        <div id="assembly-actions" class="assembly-actions hidden">
+          <button id="btn-sort-panel" class="btn" type="button">Susun via Daftar</button>
+          <button id="btn-primary-action" class="btn btn-primary" type="button">Kupas Kabel</button>
+        </div>
+
+        <section id="pin-panel" class="pin-panel hidden" aria-labelledby="pin-panel-title">
+          <div class="pin-panel-head">
+            <div>
+              <p class="kicker">Kontrol aksesibel</p>
+              <h3 id="pin-panel-title">Urutan Pin Ujung A</h3>
+            </div>
+            <button id="btn-pin-panel-close" class="btn btn-small" type="button">Tutup</button>
+          </div>
+          <p id="pin-panel-help" class="pin-panel-help">
+            Pilih satu pin, lalu pilih pin lain untuk menukar warnanya. Urutan dibaca dari pin 1 di kiri.
+          </p>
+          <div id="pin-panel-grid" class="pin-panel-grid"></div>
+        </section>
+      </section>
+
+      <div id="wire-tooltip" class="wire-tooltip hidden" role="status"></div>
+      <div id="toast" class="toast hidden" role="status"></div>
+
+      <div id="modal-root" class="modal-root hidden">
+        <div id="modal-backdrop" class="modal-backdrop"></div>
+        <section id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <header class="modal-head">
+            <div>
+              <p id="modal-kicker" class="kicker"></p>
+              <h2 id="modal-title"></h2>
+            </div>
+            <button id="btn-modal-close" class="btn btn-icon" type="button" aria-label="Tutup dialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </header>
+          <div id="modal-body" class="modal-body"></div>
+          <footer id="modal-footer" class="modal-footer"></footer>
+        </section>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
