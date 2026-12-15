@@ -13,7 +13,11 @@ export const CHARACTER_PROFILES = {
     hairStyle: 'short',
     glasses: true,
     vestStyle: true,
-    height: 1.8
+    height: 1.8,
+    modelUrl: '/assets/characters/valeriy/scene.gltf',
+    modelScale: 1.02,
+    modelOffset: { x: 0, y: 0, z: 0 },
+    modelRotationY: 0
   },
   sari: {
     id: 'sari',
@@ -29,7 +33,13 @@ export const CHARACTER_PROFILES = {
     hairStyle: 'bun',
     glasses: false,
     blazer: true,
-    height: 1.64
+    height: 1.64,
+    modelUrl: '/assets/characters/columbina/source/NPC_Avatar_Girl_Catalyst_Columbina.fbx',
+    textureBaseUrl: '/assets/characters/columbina/textures/',
+    modelFallbackUrl: '/assets/characters/columbina_gltf/scene.gltf',
+    modelScale: 1,
+    modelOffset: { x: 0, y: 0, z: 0 },
+    modelRotationY: 0
   },
   kevin: {
     id: 'kevin',
@@ -45,7 +55,12 @@ export const CHARACTER_PROFILES = {
     hairStyle: 'messy',
     headphones: true,
     hoodie: true,
-    height: 1.79
+    height: 1.79,
+    modelUrl: '/assets/characters/valeriy/scene.gltf',
+    modelScale: 1.0,
+    modelOffset: { x: 0, y: 0, z: 0 },
+    modelRotationY: 0,
+    modelTint: '#9fb39a'
   },
   hendra: {
     id: 'hendra',
@@ -61,7 +76,11 @@ export const CHARACTER_PROFILES = {
     hairStyle: 'short',
     glasses: true,
     batik: true,
-    height: 1.72
+    height: 1.72,
+    modelUrl: '/assets/characters/zhongli_gltf/scene.gltf',
+    modelScale: 1,
+    modelOffset: { x: 0, y: 0, z: 0 },
+    modelRotationY: 0
   }
 };
 

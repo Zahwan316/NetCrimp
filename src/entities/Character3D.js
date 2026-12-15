@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { USDZLoader } from 'three/examples/jsm/loaders/USDZLoader.js';
 
 export class Character3D extends THREE.Group {
   constructor(profile, options = {}) {
@@ -18,11 +20,14 @@ export class Character3D extends THREE.Group {
     this.bodyPivot = null;
     this.mixer = null;
     this.actions = {};
-    this.gltfRoot = null;
+    this.modelRoot = null;
+    this.modelAnchor = null;
+    this.rig = null;
+    this.talkWeight = 0;
     this.happyBounce = 0;
     this.build();
     if (profile.modelUrl) {
-      this.tryLoadGLTF(profile.modelUrl);
+      this.tryLoadModel(profile.modelUrl);
     }
     this.setExpression('neutral');
     const scale = (profile.height || 1.75) / 1.8;
@@ -364,33 +369,345 @@ export class Character3D extends THREE.Group {
     return texture;
   }
 
-  tryLoadGLTF(url) {
+  tryLoadModel(url) {
+    const ext = url.split('?')[0].split('.').pop().toLowerCase();
+    if (ext === 'usdz') {
+      const loader = new USDZLoader();
+      loader.load(
+        url,
+        (object) => this.onModelLoaded(object, object.animations || []),
+        undefined,
+        () => this.tryLoadFallbackModel()
+      );
+      return;
+    }
+    if (ext === 'fbx') {
+      const manager = new THREE.LoadingManager();
+      const textureBase = this.profile.textureBaseUrl;
+      if (textureBase) {
+        const fbxTextureAliases = {
+          'Avatar_Girl_Catalyst_Columbina_Tex_Body_Diffuse.png': 'Avatar_Girl_Catalyst_Columbina_Tex_Body_Di.png',
+          'Avatar_Girl_Catalyst_Columbina_Tex_Dress_Diffuse.png': 'Avatar_Girl_Catalyst_Columbina_Tex_Dress_D.png',
+          'Avatar_Girl_Catalyst_Columbina_Tex_Face_Diffuse.png': 'Avatar_Girl_Catalyst_Columbina_Tex_Face_Di.png',
+          'Avatar_Girl_Catalyst_Columbina_Tex_Hair_Diffuse.png': 'Avatar_Girl_Catalyst_Columbina_Tex_Hair_Di.png',
+          'Avatar_Girl_Catalyst_Columbina_Tex_Veil_Diffuse.png': 'Avatar_Girl_Catalyst_Columbina_Tex_Veil_Di.png',
+        };
+        const availableFbxTextures = new Set([
+          ...Object.values(fbxTextureAliases),
+          'Eff_Noise_28.png',
+        ]);
+        const blankTex = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+        manager.setURLModifier((assetUrl) => {
+          if (/^https?:|^data:|^blob:/.test(assetUrl)) return assetUrl;
+          const clean = assetUrl.replace(/\\/g, '/');
+          const file = clean.split('/').pop();
+          if (/\.(png|jpg|jpeg|tga|bmp|webp)$/i.test(file)) {
+            const mapped = fbxTextureAliases[file] || file;
+            if (availableFbxTextures.has(mapped)) {
+              return textureBase.replace(/\/?$/, '/') + mapped;
+            }
+            return blankTex;
+          }
+          return assetUrl;
+        });
+      }
+      const loader = new FBXLoader(manager);
+      loader.load(
+        url,
+        (object) => this.onModelLoaded(object, object.animations || []),
+        undefined,
+        () => this.tryLoadFallbackModel()
+      );
+      return;
+    }
     const loader = new GLTFLoader();
     loader.load(
       url,
-      (gltf) => {
-        if (this.bodyPivot) this.bodyPivot.visible = false;
-        this.gltfRoot = gltf.scene;
-        this.gltfRoot.traverse((child) => {
-          if (child.isMesh) {
-            child.castShadow = true;
-            child.receiveShadow = true;
-          }
-        });
-        this.add(this.gltfRoot);
-        if (gltf.animations?.length) {
-          this.mixer = new THREE.AnimationMixer(this.gltfRoot);
-          gltf.animations.forEach((clip) => {
-            this.actions[clip.name.toLowerCase()] = this.mixer.clipAction(clip);
-          });
-          this.actions.idle?.play();
-        }
+      (gltf) => this.onModelLoaded(gltf.scene, gltf.animations || []),
+      undefined,
+      () => this.tryLoadFallbackModel()
+    );
+  }
+
+  tryLoadFallbackModel() {
+    const fallback = this.profile.modelFallbackUrl;
+    if (!fallback || fallback === this.profile.modelUrl) return;
+    const ext = fallback.split('?')[0].split('.').pop().toLowerCase();
+    const loader = ext === 'fbx' ? new FBXLoader() : ext === 'usdz' ? new USDZLoader() : new GLTFLoader();
+    loader.load(
+      fallback,
+      (asset) => {
+        const root = ext === 'gltf' || ext === 'glb' ? asset.scene : asset;
+        const animations = asset.animations || [];
+        this.onModelLoaded(root, animations);
       },
       undefined,
-      () => {
-        // Fallback ke avatar prosedural tetap aktif jika aset .glb gagal dimuat
-      }
+      () => {}
     );
+  }
+
+  onModelLoaded(root, animations) {
+    if (!root) return;
+    if (this.bodyPivot) this.bodyPivot.visible = false;
+    if (this.modelAnchor) {
+      this.remove(this.modelAnchor);
+      this.modelAnchor = null;
+    }
+    this.modelAnchor = new THREE.Group();
+    this.modelRoot = root;
+
+    root.traverse((child) => {
+      if (child.isMesh) {
+        if (/^(eff_|effectmesh|eyestar)/i.test(child.name || '')) {
+          child.visible = false;
+          return;
+        }
+        child.castShadow = true;
+        child.receiveShadow = true;
+        child.frustumCulled = false;
+        const srcMats = Array.isArray(child.material) ? child.material : [child.material];
+        const mats = srcMats.map((mat) => {
+          if (!mat) return mat;
+          // USDZLoader sering menghasilkan material non-PBR; konversi ke MeshStandardMaterial
+          // agar merespons lighting scene dan tidak jadi hitam.
+          if (!mat.isMeshStandardMaterial && !mat.isMeshPhysicalMaterial) {
+            const converted = new THREE.MeshStandardMaterial({
+              name: mat.name || '',
+              color: mat.color ? mat.color.clone() : new THREE.Color('#cfc6bd'),
+              map: mat.map || null,
+              normalMap: mat.normalMap || null,
+              roughnessMap: mat.roughnessMap || null,
+              metalnessMap: mat.metalnessMap || null,
+              alphaMap: mat.alphaMap || null,
+              emissive: mat.emissive ? mat.emissive.clone() : new THREE.Color('#000000'),
+              emissiveMap: mat.emissiveMap || null,
+              transparent: Boolean(mat.transparent),
+              opacity: typeof mat.opacity === 'number' ? mat.opacity : 1,
+              side: mat.side ?? THREE.FrontSide,
+            });
+            converted.roughness = typeof mat.roughness === 'number' ? mat.roughness : 0.85;
+            converted.metalness = typeof mat.metalness === 'number' ? mat.metalness : 0.05;
+            return converted;
+          }
+          return mat;
+        });
+        mats.forEach((mat) => {
+          if (!mat) return;
+          const name = `${mat.name || ''} ${child.name || ''}`.toLowerCase();
+          const hasMap = Boolean(mat.map);
+          const isHair = /hair|brow|lash|eyelash|fringe|veil/.test(name);
+          const isFace = /face|eye|pupil|mouth|teeth|tongue|skin/.test(name);
+          const isEye = /eye|pupil|cornea|iris/.test(name);
+
+          if (mat.map) {
+            mat.map.colorSpace = THREE.SRGBColorSpace;
+            mat.map.needsUpdate = true;
+          }
+          if (mat.emissiveMap) {
+            mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+            mat.emissiveMap.needsUpdate = true;
+          }
+
+          if (this.profile.modelTint && mat.color) {
+            mat.color.lerp(new THREE.Color(this.profile.modelTint), 0.18);
+          }
+
+          // USDZ export sering datang dengan baseColor hitam/gelap -> jadikan abu hangat
+          if (mat.color) {
+            const lum = mat.color.r * 0.299 + mat.color.g * 0.587 + mat.color.b * 0.114;
+            if (hasMap && lum < 0.18) {
+              mat.color.set('#d8cfc6');
+            } else if (!hasMap && lum < 0.05) {
+              mat.color.set(this.profile.shirt || '#9a8d82');
+            }
+          }
+
+          if ('emissive' in mat && mat.emissive) {
+            if (mat.emissiveMap) {
+              mat.emissive.set('#ffffff');
+              mat.emissiveIntensity = 0.2;
+            } else {
+              mat.emissive.set('#000000');
+              mat.emissiveIntensity = 0;
+            }
+          }
+
+          // Alpha/cutout: pada GLTF (Valeriy) rambut/alis perlu cutout;
+          // pada FBX Genshin (Columbina) channel alpha pada diffuse adalah mask specular, bukan transparansi (kecuali Veil).
+          const isFbxModel = /\.fbx(\?|$)/i.test(this.profile.modelUrl || '');
+          const isVeil = /veil/.test(name);
+          const needsAlpha = isFbxModel
+            ? isVeil
+            : (mat.transparent || Boolean(mat.alphaMap) || isHair || isEye);
+          if (needsAlpha) {
+            mat.transparent = isFbxModel ? false : (Boolean(mat.alphaMap) || mat.transparent);
+            mat.alphaTest = isVeil ? 0.25 : (isHair ? 0.22 : (isEye ? 0.02 : 0.06));
+            mat.depthWrite = true;
+          } else {
+            mat.transparent = false;
+            mat.alphaTest = 0;
+            mat.depthWrite = true;
+          }
+
+          // DoubleSide hanya untuk bagian tipis agar tidak "nembus" aneh
+          mat.side = (isHair || isVeil) ? THREE.DoubleSide : THREE.FrontSide;
+
+          if ('metalness' in mat && typeof mat.metalness === 'number') {
+            mat.metalness = hasMap ? Math.min(mat.metalness, 0.1) : Math.min(mat.metalness, 0.25);
+          }
+          if ('roughness' in mat && typeof mat.roughness === 'number') {
+            mat.roughness = hasMap ? Math.max(mat.roughness, 0.68) : Math.max(mat.roughness, 0.55);
+          }
+          if ('envMapIntensity' in mat) mat.envMapIntensity = 0.35;
+
+          mat.needsUpdate = true;
+        });
+        child.material = Array.isArray(child.material) ? mats : mats[0];
+      }
+    });
+
+    this.modelAnchor.add(root);
+    this.add(this.modelAnchor);
+    this.normalizeLoadedModel(root);
+    this.rig = null;
+
+    if (animations?.length) {
+      this.mixer = new THREE.AnimationMixer(root);
+      animations.forEach((clip) => {
+        this.actions[clip.name.toLowerCase()] = this.mixer.clipAction(clip);
+      });
+      const idle = this.actions.idle || this.actions.standby || Object.values(this.actions)[0];
+      if (idle) idle.play();
+    } else {
+      this.rig = this.extractRig(root);
+    }
+  }
+
+  extractRig(root) {
+    if (!this.modelAnchor) return null;
+    this.modelAnchor.updateMatrixWorld(true);
+
+    const skeletonBones = [];
+    const seen = new Set();
+    root.traverse((obj) => {
+      if (obj.isSkinnedMesh && obj.skeleton?.bones?.length) {
+        obj.skeleton.bones.forEach((bone) => {
+          if (bone && !seen.has(bone)) {
+            seen.add(bone);
+            skeletonBones.push(bone);
+          }
+        });
+      }
+    });
+    root.traverse((obj) => {
+      if (obj.isBone && !seen.has(obj)) {
+        seen.add(obj);
+        skeletonBones.push(obj);
+      }
+    });
+    if (!skeletonBones.length) return null;
+
+    const findBone = (patterns) => {
+      for (const pattern of patterns) {
+        const matches = skeletonBones.filter((b) => pattern.test(b.name.toLowerCase()));
+        if (matches.length) {
+          // Jika ada bone duplikat bernama sama (seperti Bip001_Head pada FBX),
+          // pilih node paling atas yang parent-nya tidak bernama sama agar semua mesh ikut bergerak.
+          const rootMost = matches.find((b) => !b.parent || b.parent.name.toLowerCase() !== b.name.toLowerCase());
+          return rootMost || matches[0];
+        }
+      }
+      return null;
+    };
+
+    const anchorWorldQuat = new THREE.Quaternion();
+    this.modelAnchor.getWorldQuaternion(anchorWorldQuat);
+    const anchorInvQuat = anchorWorldQuat.clone().invert();
+
+    const makeEntry = (bone) => {
+      if (!bone || !bone.parent) return null;
+      const parentWorldQuat = new THREE.Quaternion();
+      bone.parent.getWorldQuaternion(parentWorldQuat);
+      const parentInAnchor = anchorInvQuat.clone().multiply(parentWorldQuat);
+      const parentInvInAnchor = parentInAnchor.clone().invert();
+      return {
+        bone,
+        restQuat: bone.quaternion.clone(),
+        parentInAnchor,
+        parentInvInAnchor,
+      };
+    };
+
+    const computeRestAdduct = (upperEntry, foreEntry) => {
+      if (!upperEntry || !foreEntry) return 0.24;
+      const p1 = new THREE.Vector3();
+      const p2 = new THREE.Vector3();
+      upperEntry.bone.getWorldPosition(p1);
+      foreEntry.bone.getWorldPosition(p2);
+      const dx = Math.abs(p2.x - p1.x);
+      const dy = Math.max(0.001, p1.y - p2.y);
+      const restAngle = Math.atan2(dx, dy);
+      return THREE.MathUtils.clamp(restAngle - 0.22, 0.08, 0.62);
+    };
+
+    const rig = {
+      leftUpperArm: makeEntry(findBone([/bip001[_\s]*l[_\s]*upperarm/, /^left[_\s]*arm/, /upperarm[_\s]*l\b/])),
+      leftForearm: makeEntry(findBone([/bip001[_\s]*l[_\s]*forearm/, /^left[_\s]*elbow/, /forearm[_\s]*l\b/])),
+      leftHand: makeEntry(findBone([/bip001[_\s]*l[_\s]*hand/, /^left[_\s]*wrist/, /^hand[_\s]*l\b/])),
+      rightUpperArm: makeEntry(findBone([/bip001[_\s]*r[_\s]*upperarm/, /^right[_\s]*arm/, /upperarm[_\s]*r\b/])),
+      rightForearm: makeEntry(findBone([/bip001[_\s]*r[_\s]*forearm/, /^right[_\s]*elbow/, /forearm[_\s]*r\b/])),
+      rightHand: makeEntry(findBone([/bip001[_\s]*r[_\s]*hand/, /^right[_\s]*wrist/, /^hand[_\s]*r\b/])),
+      head: makeEntry(findBone([/bip001[_\s]*head(_\d+)?$/, /^head(_\d+)?$/])),
+      spine: makeEntry(findBone([/bip001[_\s]*spine2/, /bip001[_\s]*spine1/, /^spine(_\d+)?$/])),
+      restAdductL: 0.24,
+      restAdductR: 0.24,
+      _euler: new THREE.Euler(0, 0, 0, 'XYZ'),
+      _deltaQuat: new THREE.Quaternion(),
+      _tempQuat: new THREE.Quaternion(),
+    };
+
+    rig.restAdductL = computeRestAdduct(rig.leftUpperArm, rig.leftForearm);
+    rig.restAdductR = computeRestAdduct(rig.rightUpperArm, rig.rightForearm);
+
+    if (!rig.leftUpperArm && !rig.rightUpperArm) return null;
+    return rig;
+  }
+
+  applyRigRotation(entry, rx, ry, rz) {
+    if (!entry || !this.rig) return;
+    this.rig._euler.set(rx, ry, rz);
+    this.rig._deltaQuat.setFromEuler(this.rig._euler);
+    entry.bone.quaternion
+      .copy(entry.parentInvInAnchor)
+      .multiply(this.rig._deltaQuat)
+      .multiply(entry.parentInAnchor)
+      .multiply(entry.restQuat);
+  }
+
+  normalizeLoadedModel(root) {
+    const box = new THREE.Box3().setFromObject(root);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    if (!Number.isFinite(size.y) || size.y <= 0.0001) return;
+
+    const targetHeight = 1.8;
+    const baseScale = (this.profile.modelScale ?? 1) * (targetHeight / size.y);
+    root.scale.setScalar(baseScale);
+
+    box.setFromObject(root);
+    box.getSize(size);
+    box.getCenter(center);
+    root.position.x += -center.x;
+    root.position.z += -center.z;
+    root.position.y += -box.min.y;
+
+    const offset = this.profile.modelOffset || {};
+    root.position.x += offset.x || 0;
+    root.position.y += offset.y || 0;
+    root.position.z += offset.z || 0;
+    root.rotation.y += this.profile.modelRotationY || 0;
   }
 
   setExpression(name = 'neutral') {
@@ -441,7 +758,117 @@ export class Character3D extends THREE.Group {
       this.mixer.update(delta);
       return;
     }
+
     const speed = this.reducedMotion ? 0.15 : 1;
+    const damp = 1 - Math.exp(-8 * Math.min(delta, 0.1));
+    this.talkWeight = THREE.MathUtils.lerp(this.talkWeight, this.talking ? 1 : 0, damp);
+
+    if (this.modelAnchor && this.modelRoot) {
+      const bob = Math.sin(elapsed * 1.5 * speed) * 0.004;
+      const sway = Math.sin(elapsed * 0.7 * speed) * 0.008;
+      const talkNod = this.talkWeight * Math.sin(elapsed * 5.2) * 0.01;
+      const happy = this.expression === 'happy' && !this.reducedMotion
+        ? Math.sin(elapsed * 3.2) * 0.01 * this.happyBounce
+        : 0;
+      this.modelAnchor.position.y = bob + this.talkWeight * Math.abs(Math.sin(elapsed * 4.4)) * 0.003;
+      this.modelAnchor.rotation.y = sway;
+      this.modelAnchor.rotation.x = talkNod + happy;
+
+      if (this.rig) {
+        const w = this.reducedMotion ? this.talkWeight * 0.25 : this.talkWeight;
+        const idleBreath = Math.sin(elapsed * 1.55 * speed);
+        const idleSway = Math.sin(elapsed * 0.65 * speed);
+        const idleArmSwing = Math.sin(elapsed * 1.15 * speed);
+
+        // Idle pose: bahu & lengan rileks di samping badan dengan ayunan napas halus
+        const idleUpperRxR = -0.06 + idleArmSwing * 0.025;
+        const idleUpperRxL = -0.06 - idleArmSwing * 0.025;
+        const idleUpperRzR = this.rig.restAdductR + idleBreath * 0.014;
+        const idleUpperRzL = -this.rig.restAdductL - idleBreath * 0.014;
+        const idleForeRxR = -0.22 + Math.sin(elapsed * 1.3 * speed + 0.6) * 0.03;
+        const idleForeRxL = -0.20 + Math.sin(elapsed * 1.3 * speed + 1.2) * 0.03;
+        const idleHandRx = 0.04 + Math.sin(elapsed * 1.4 * speed + 1.0) * 0.025;
+        const idleHandRy = Math.sin(elapsed * 0.85 * speed) * 0.035;
+
+        // Talking pose: gestur tangan komunikatif yang asimetris
+        const talkUpperRxR = -0.34 + Math.sin(elapsed * 3.1) * 0.14;
+        const talkUpperRzR = this.rig.restAdductR * 0.58 + Math.cos(elapsed * 2.3) * 0.08;
+        const talkForeRxR = -0.78 + Math.sin(elapsed * 3.8 + 0.5) * 0.24;
+        const talkHandRxR = -0.12 + Math.cos(elapsed * 4.1) * 0.12;
+        const talkHandRyR = Math.sin(elapsed * 3.4) * 0.18;
+
+        const talkUpperRxL = -0.22 + Math.sin(elapsed * 2.6 + 1.8) * 0.11;
+        const talkUpperRzL = -this.rig.restAdductL * 0.62 - Math.cos(elapsed * 2.1 + 1.2) * 0.07;
+        const talkForeRxL = -0.58 + Math.sin(elapsed * 3.3 + 2.1) * 0.18;
+        const talkHandRxL = -0.08 + Math.cos(elapsed * 3.6 + 0.7) * 0.10;
+        const talkHandRyL = Math.sin(elapsed * 2.9 + 1.1) * 0.15;
+
+        this.applyRigRotation(
+          this.rig.rightUpperArm,
+          THREE.MathUtils.lerp(idleUpperRxR, talkUpperRxR, w),
+          0,
+          THREE.MathUtils.lerp(idleUpperRzR, talkUpperRzR, w)
+        );
+        this.applyRigRotation(
+          this.rig.rightForearm,
+          THREE.MathUtils.lerp(idleForeRxR, talkForeRxR, w),
+          0,
+          0
+        );
+        this.applyRigRotation(
+          this.rig.rightHand,
+          THREE.MathUtils.lerp(idleHandRx, talkHandRxR, w),
+          THREE.MathUtils.lerp(idleHandRy, talkHandRyR, w),
+          0
+        );
+
+        this.applyRigRotation(
+          this.rig.leftUpperArm,
+          THREE.MathUtils.lerp(idleUpperRxL, talkUpperRxL, w),
+          0,
+          THREE.MathUtils.lerp(idleUpperRzL, talkUpperRzL, w)
+        );
+        this.applyRigRotation(
+          this.rig.leftForearm,
+          THREE.MathUtils.lerp(idleForeRxL, talkForeRxL, w),
+          0,
+          0
+        );
+        this.applyRigRotation(
+          this.rig.leftHand,
+          THREE.MathUtils.lerp(idleHandRx, talkHandRxL, w),
+          THREE.MathUtils.lerp(-idleHandRy, talkHandRyL, w),
+          0
+        );
+
+        if (this.rig.head) {
+          const idleHeadX = Math.sin(elapsed * 1.5 * speed - 0.4) * 0.022;
+          const idleHeadY = Math.sin(elapsed * 0.52 * speed) * 0.045;
+          const idleHeadZ = Math.sin(elapsed * 0.38 * speed) * 0.02;
+          const talkHeadX = Math.sin(elapsed * 4.6) * 0.055;
+          const talkHeadY = Math.sin(elapsed * 2.1) * 0.045;
+          this.applyRigRotation(
+            this.rig.head,
+            THREE.MathUtils.lerp(idleHeadX, talkHeadX, w),
+            THREE.MathUtils.lerp(idleHeadY, talkHeadY, w),
+            THREE.MathUtils.lerp(idleHeadZ, 0, w)
+          );
+        }
+        if (this.rig.spine) {
+          const idleSpineX = idleBreath * 0.018;
+          const idleSpineZ = idleSway * 0.015;
+          const talkSpineY = Math.sin(elapsed * 1.9) * 0.03;
+          this.applyRigRotation(
+            this.rig.spine,
+            idleSpineX,
+            w * talkSpineY,
+            THREE.MathUtils.lerp(idleSpineZ, 0, w)
+          );
+        }
+      }
+      return;
+    }
+
     const breath = Math.sin(elapsed * 1.5 * speed) * 0.006;
     if (this.torso) {
       this.torso.scale.y = 1 + breath;

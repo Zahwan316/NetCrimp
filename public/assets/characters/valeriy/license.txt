@@ -1,0 +1,11 @@
+Model Information:
+* title:	(Genshin Impact) Valeriy Default
+* source:	https://sketchfab.com/3d-models/genshin-impact-valeriy-default-cc54a28cca5e42fbbf57ce11f1b728ca
+* author:	tofubowl aughhhh (https://sketchfab.com/yabadiba)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "(Genshin Impact) Valeriy Default" (https://sketchfab.com/3d-models/genshin-impact-valeriy-default-cc54a28cca5e42fbbf57ce11f1b728ca) by tofubowl aughhhh (https://sketchfab.com/yabadiba) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

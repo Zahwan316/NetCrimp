@@ -2,6 +2,10 @@
 
 Dokumen ini berisi konteks arsitektur teknis, standar pemrograman Three.js, sistem kamera *3D Visual Novel*, serta aturan domain pengkabelan jaringan bagi AI coding agent dalam membangun game **NetCrimp**.
 
+## 0. Aturan Wajib Sebelum Eksekusi
+* **WAJIB baca `ai_agent_instructions_agents_md.md` (AGENTS.md) terlebih dahulu** sebelum melakukan perubahan kode/asset apa pun, lalu ikuti arsitektur, constraint, dan known issues di dokumen ini.
+* Jika menemukan bug render/asset baru, catat gejala, penyebab, dan langkah perbaikan di bagian **Known Issues & Render Notes** agar agent berikutnya tidak mengulang kesalahan.
+
 ## 1. Ringkasan Proyek & Arsitektur
 * **Nama Proyek:** NetCrimp: Lab Teknisi Jaringan (3D Edition)
 * **Engine & Tech Stack:**
@@ -101,3 +105,8 @@ export const STANDARDS = {
 * Selalu bersihkan geometri dan material (`dispose()`) saat berganti *chapter* agar tidak terjadi kebocoran memori WebGL (*memory leak*).
 * Pastikan pencahayaan menggunakan kombinasi `AmbientLight` / `HemisphereLight` lembut + `DirectionalLight` dengan bayangan (`castShadow = true`) agar objek kabel di atas meja memiliki kedalaman visual yang jelas.
 * Gunakan **Bahasa Indonesia** pada seluruh teks UI, dialog karakter, dan pesan umpan balik pembelajaran.
+
+## 7. Known Issues & Render Notes (Character 3D)
+* **Columbina (USDZ) hitam / tanpa tekstur:** USDZLoader bisa menghasilkan material non-PBR atau baseColor sangat gelap sehingga model tampak hitam di lighting scene. Perbaikan: konversi material non-`MeshStandard/Physical` ke `MeshStandardMaterial`, paksa `map.colorSpace = SRGBColorSpace`, naikkan warna dasar gelap saat ada texture map, batasi emissive, dan sediakan fallback ke FBX bila USDZ gagal load. Jangan biarkan material USDZ mentah tanpa normalisasi.
+* **Valeriy (GLTF) tekstur tembus/rambut render salah:** penyebab umum adalah pengaturan alpha/depth/side pada material rambut/alis/mata (depthWrite/transparansi/single-side). Perbaikan: untuk material rambut gunakan `alphaTest` cutout (bukan blending penuh), `depthWrite=true`, `DoubleSide` hanya untuk bagian tipis (rambut), dan pastikan texture colorSpace sRGB. Hindari memaksa semua material transparan.
+* **Aturan aset karakter:** saat ganti format/model (FBX/USDZ/GLTF), cek di runtime: (1) tekstur terbaca, (2) tidak hitam, (3) rambut/alis tidak hilang, (4) tidak ada face tembus ke dalam. Jika ada folder `public/assets/characters/`, pastikan path `modelUrl/textureBaseUrl` sesuai dan aset tersalin.
